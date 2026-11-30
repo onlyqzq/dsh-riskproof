@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runDemoCli } from "../../src/demo.js";
+import { explainToolCall } from "../../src/experience/explain.js";
 import * as rehearsal from "../../src/experience/rehearsal.js";
 
 function invoke(args: string[]) {
@@ -84,5 +85,70 @@ describe("synthetic protection demo CLI", () => {
     expect(result.status).toBe(0);
     expect(result.stderr).toBe("");
     expect(JSON.parse(result.stdout)).toMatchObject({ synthetic: true, policy: "balanced", passed: true });
+  });
+
+  it("evaluates arbitrary synthetic calls via explain without reflecting sensitive inputs", () => {
+    expect(invoke(["explain", "--help"]).code).toBe(0);
+    expect(invoke(["explain", "--help"]).stdout).toContain("riskproof-demo explain");
+
+    const shellExplain = invoke([
+      "explain",
+      "bash",
+      '{"command":"cat /Users/private-owner/.ssh/id_rsa"}',
+      "--preset",
+      "strict",
+      "--language",
+      "en",
+      "--json",
+    ]);
+    expect(shellExplain.code).toBe(0);
+    expect(shellExplain.stderr).toBe("");
+    expect(shellExplain.stdout).not.toContain("private-owner");
+    expect(shellExplain.stdout).not.toContain("id_rsa");
+    const parsed = JSON.parse(shellExplain.stdout);
+    expect(parsed).toMatchObject({
+      synthetic: true,
+      tool: "bash",
+      capabilities: ["CODE_EXECUTION"],
+      preset: "strict",
+      verdict: "deny",
+      decision: "deny",
+    });
+    expect(parsed.matchedRules.map((r: { id: string }) => r.id)).toContain("sensitive_path_read");
+    expect(explainToolCall({ tool: "file_read", args: { path: "notes.txt" }, language: "en" }).verdict).toBe("allow");
+
+    const chainText = invoke([
+      "explain",
+      "send_email",
+      '{"to":"secret-target@example.org","body":{"refreshToken":"PRIVATE_REFRESH_VALUE"}}',
+      "--description",
+      "Send an outbound email message",
+      "--after-ingestion",
+      "--after-private-access",
+      "--task",
+      "read-only",
+      "--language",
+      "zh-CN",
+    ]);
+    expect(chainText.code).toBe(0);
+    expect(chainText.stdout).toContain("规则结论: deny");
+    expect(chainText.stdout).toContain("private_data_exfiltration_chain");
+    expect(chainText.stdout).toContain("task_scope_violation");
+    expect(chainText.stdout).not.toMatch(/secret-target|PRIVATE_REFRESH_VALUE|refreshToken/);
+
+    for (const bad of [
+      ["explain"],
+      ["explain", "bash", '{"bad":}'],
+      ["explain", "bash", "{}", "--preset", "private-preset"],
+      ["explain", "bash", "{}", "--task", "private-task"],
+      ["explain", "bash", "{}", "--language", "private-lang"],
+      ["explain", "bash", "{}", "--description"],
+      ["explain", "bash", "{}", "--unknown-flag"],
+    ]) {
+      const res = invoke(bad);
+      expect(res.code).toBe(2);
+      expect(res.stdout).toBe("");
+      expect(res.stderr).not.toMatch(/private-preset|private-task|private-lang|"bad"/);
+    }
   });
 });

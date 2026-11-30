@@ -14,7 +14,13 @@ A persistent security beacon shows redacted execution receipts. Deterministic ru
 With Node.js 22.19+, run four synthetic protection examples:
 
 ```bash
-npx --yes --package=dsh-riskproof@0.7.0 riskproof-demo --language en
+npx --yes --package=dsh-riskproof@0.8.0 riskproof-demo --language en
+```
+
+Or dry-run an individual synthetic tool call from your terminal:
+
+```bash
+npx --yes --package=dsh-riskproof@0.8.0 riskproof-demo explain bash '{"command":"cat ~/.ssh/id_rsa"}' --language en
 ```
 
 No DSH profile, model API key or repository checkout is needed. npm downloads the
@@ -29,7 +35,7 @@ or validate your configuration. Install into DSH below to protect real tool call
 Requires Node.js 22.19+, with DSH and pnpm installed:
 
 ```bash
-dsh plugin --profile web add dsh-riskproof@0.7.0
+dsh plugin --profile web add dsh-riskproof@0.8.0
 dsh --profile web --dump-config
 ```
 
@@ -50,12 +56,12 @@ See [installation and troubleshooting](docs/installation.md) for the complete st
 | Compatibility | Verified scope |
 | --- | --- |
 | Node.js | 22.19+; see the [CI matrix](.github/workflows/ci.yml) |
-| DSH | Install/tool pipeline: 0.1.0-rc.7, 0.1.2-rc.1 and 0.2.1-rc.4; Web: 0.1.2-rc.1 and 0.2.1-rc.4 |
+| DSH | Install/tool pipeline: 0.1.0-rc.7, 0.1.2-rc.1, 0.2.1-rc.4 and 0.2.2-rc.5; Web: 0.1.2-rc.1, 0.2.1-rc.4 and 0.2.2-rc.5 |
 | Model | Deterministic rules need no reviewer model or additional API key |
 | Language | Beacon, overview and reports: `experience.language: en` or `zh-CN` (default) |
 
 Newer DSH versions require separate verification. See [validation evidence](docs/v0.3-validation.md)
-for the historical 0.1 results and the [v0.7 validation record](docs/growth-plan.zh-CN.md#v07-验收记录) for the current release.
+for the historical 0.1 results and the [v0.8 iteration record](docs/v0.8-iteration.zh-CN.md) for the current release.
 
 ## Start here
 
@@ -172,7 +178,7 @@ Alternatively, build a local package from the repository root:
 npm ci
 mkdir -p artifacts
 npm pack --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-riskproof-0.7.0.tgz
+dsh plugin --profile web add ./artifacts/dsh-riskproof-0.8.0.tgz
 
 # confirm the bundled patch was composed
 dsh --profile web --dump-config
@@ -180,11 +186,11 @@ dsh --profile web --dump-config
 
 The package declares a DSH bundle, so `plugin add` composes its `riskproof` row automatically. No second install or manual row is required. Restart the profile to see the beacon, then click it to inspect the current conversation.
 
-The current version is **0.7.0**. See [installation and update instructions](docs/installation.md). Installation, SDK host startup,
-commands, tool execution and HTTP transport have been verified on DSH 0.1.0-rc.7, 0.1.2-rc.1 and 0.2.1-rc.4.
+The current version is **0.8.0**. See [installation and update instructions](docs/installation.md). Installation, SDK host startup,
+commands, tool execution and HTTP transport have been verified on DSH 0.1.0-rc.7, 0.1.2-rc.1, 0.2.1-rc.4 and 0.2.2-rc.5.
 Chrome desktop and narrow-viewport Web acceptance also passed on DSH 0.1.2-rc.1 and 0.2.1-rc.4,
 including provenance and read-only denials through the real Agent loop with a local
-simulated model. See the [current validation record](docs/growth-plan.zh-CN.md#v07-验收记录).
+simulated model. See the [v0.8 iteration record](docs/v0.8-iteration.zh-CN.md) and [v0.7 validation record](docs/growth-plan.zh-CN.md#v07-验收记录).
 
 To tune it, override the bundled row from the profile's later `cordis.patch.yml` layer:
 
@@ -374,12 +380,19 @@ See the [documentation index](docs/README.md) for guides, security design and ve
 - Bilingual protection checks and actionable configuration guidance
 - Structured credential field detection and side-effect-free policy previews
 
-### v0.7 (current)
+### v0.7 (delivered)
 
 - Terminal rehearsal without a DSH profile or model setup
 - First-use command guidance in the Web overview
 - DSH 0.2 compatibility in the real-host validation matrix
 - Weekly public download snapshots with explicit comparison windows
+
+### v0.8 (current)
+
+- Bounded, additive command normalization for wrapped, variable-folded and execution-encoded commands
+- Shell credential-path read/mutation gating and coding-agent CLI secret-store coverage
+- Zero-host `riskproof-demo explain <tool> <JSON>` CLI policy explanations
+- Runtime adapter decomposition, 100% bilingual rule guidance and DSH 0.2.2 (`@latest`) host verification
 
 ### Later
 

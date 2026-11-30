@@ -27,10 +27,11 @@ and blocks or asks *before* the side effect executes, with structured evidence.
 
 - `src/index.ts` — Cordis plugin entry (`name` / `inject` / `Config` / `apply`).
 - `src/config.ts` — Schemastery config schema (single source of tunables).
-- `src/dsh/` — the only code that touches DSH types (adapter / lifecycle).
-- `src/core/` — pure, deterministic engine + types + taint + destination.
+- `src/dsh/` — the only code that touches DSH types (adapter / lifecycle / receipt-tracker / proof-builder).
+- `src/core/` — pure, deterministic engine + types + taint + destination + command-normalize + shell-paths.
 - `src/core/rules/` — ordered registry and rules grouped by security concern.
 - `src/core/policy.ts` — engine policy contract and defaults.
+- `src/experience/` — host-independent reports, unified bilingual guidance, policy preview, rehearsals, and CLI `explain`.
 - `src/client/` — browser lifecycle, DOM view, static template and styles.
 - `src/core/output-policy.ts` — output IFC + operator-pinned declassification.
 - `src/classification/` — deterministic capability classifier.

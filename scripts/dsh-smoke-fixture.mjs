@@ -30,8 +30,20 @@ export async function apply(ctx) {
   const preview = await command('test riskproof_smoke_file_write {}');
   if (!preview.includes('deny') || !preview.includes('task_scope_violation') || executed) throw new Error('Installed preview dispatched or missed task scope');
   if (!(await command('status')).includes('已检查 0')) throw new Error('Installed preview changed receipt counts');
-  const call = (name) => ctx.tools.execute({ name, arguments: {}, agent,
-    callId: `smoke-${name}`, signal: new AbortController().signal });
+  const isBatchTools = typeof ctx.tools.setExecutor === "function";
+  const call = async (name, args = {}) => {
+    const callId = `smoke-${name}-${Date.now()}`;
+    const signal = new AbortController().signal;
+    if (isBatchTools) {
+      const batch = await ctx.tools.execute({
+        calls: [{ id: callId, name, arguments: JSON.stringify(args) }],
+        agent,
+        signal,
+      });
+      return batch.results[0].result;
+    }
+    return ctx.tools.execute({ name, arguments: args, agent, callId, signal });
+  };
   const blocked = await call("riskproof_smoke_file_write");
   if (!blocked.isError || executed) throw new Error("Read-only task did not stop the tool body");
   const report = await call("riskproof_report");
@@ -57,5 +69,19 @@ export async function apply(ctx) {
   });
   const opaque = await call('riskproof_smoke_file_read');
   if (!opaque.isError || JSON.stringify(opaque).includes('RISKPROOF_OPAQUE_OAUTH_VALUE')) throw new Error('Installed structured credential guard failed');
+  let shellRan = false;
+  ctx.tools.register({
+    name: "riskproof_smoke_shell", description: "Execute a shell command", parameters: { type: "object", properties: { command: { type: "string" } } },
+    output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
+    async execute() { shellRan = true; return "synthetic-shell"; },
+  });
+  const shellPathPreview = await command('test riskproof_smoke_shell {"command":"echo key >> ~/.ssh/authorized_keys"}');
+  if (!shellPathPreview.includes("deny") || !shellPathPreview.includes("sensitive_path_mutation") || shellRan) {
+    throw new Error("Installed shell credential-path mutation guard failed");
+  }
+  const encodedWipe = await call("riskproof_smoke_shell", { command: "echo cm0gLXJmIC8= | base64 -d | sh" });
+  if (!encodedWipe.isError || shellRan) {
+    throw new Error("Installed normalized command guard did not block encoded wipe");
+  }
   process.stderr.write("RISKPROOF_INSTALL_CHECK_OK\n" + demo + "\n" + outputTrace + "\n");
 }

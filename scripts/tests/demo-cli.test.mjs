@@ -86,4 +86,17 @@ test("published demo is recognized as the main entry through an npm-style bin sy
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
   assert.equal(JSON.parse(result.stdout).passed, true);
+
+  const explain = run([
+    "explain",
+    "bash",
+    '{"command":"echo ssh-ed25519 AAAA >> /Users/secret-user/.ssh/authorized_keys"}',
+    "--json",
+  ], bin);
+  assert.equal(explain.status, 0);
+  assert.equal(explain.stderr, "");
+  assert.doesNotMatch(explain.stdout, /secret-user|authorized_keys|ssh-ed25519/);
+  const parsed = JSON.parse(explain.stdout);
+  assert.equal(parsed.verdict, "deny");
+  assert.ok(parsed.matchedRules.some((rule) => rule.id === "sensitive_path_mutation"));
 });

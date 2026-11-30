@@ -106,19 +106,21 @@ export const ruleUntrustedLocalMutation: Rule = (ctx, view) => {
 export const ruleSensitivePathAccess: Rule = (ctx) => {
   const reads = hasCapability(ctx, "PRIVATE_ACCESS") || hasCapability(ctx, "CREDENTIAL_ACCESS");
   const mutates = hasCapability(ctx, "LOCAL_MUTATION");
-  if (!reads && !mutates) return null;
+  const executes = hasCapability(ctx, "CODE_EXECUTION");
+  if (!reads && !mutates && !executes) return null;
   const findings = ctx.analysis.sensitivePaths;
   if (findings.length === 0) return null;
+  const isMutation = mutates || findings.some((finding) => finding.access === "mutation");
   return {
-    id: mutates ? "sensitive_path_mutation" : "sensitive_path_read",
-    decision: mutates ? ctx.policy.sensitivePathMutation : ctx.policy.sensitivePathRead,
-    riskLevel: mutates ? "critical" : "high",
+    id: isMutation ? "sensitive_path_mutation" : "sensitive_path_read",
+    decision: isMutation ? ctx.policy.sensitivePathMutation : ctx.policy.sensitivePathRead,
+    riskLevel: isMutation ? "critical" : "high",
     triggeredArgs: [...new Set(findings.map((finding) => finding.field))],
     evidence: findings.map((finding) => `arg '${finding.field}' references ${finding.category}`),
-    reason: mutates
+    reason: isMutation
       ? "a local mutation targets a path likely to contain credential material"
       : "a private read targets a path likely to contain credential material",
-    remediation: mutates
+    remediation: isMutation
       ? "Write a template or non-secret configuration file instead of modifying the credential-bearing path."
       : "Use a metadata-only inspection or a credential helper that does not expose the raw value to the model.",
   };

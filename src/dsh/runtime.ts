@@ -3,8 +3,9 @@
 // ============================================================================
 // Translates DSH ToolExecution / ToolExecutionResult into the core security
 // model, evaluates it, and maps the decision back to the DSH PreToolDecision
-// vocabulary. Helper modules own capability resolution and output projections; this adapter
-// that coordinates DSH lifecycle events with the host-independent core.
+// vocabulary. Helper modules own capability resolution, receipt correlation,
+// proof construction, and output projections; this adapter coordinates DSH
+// lifecycle events with the host-independent core.
 // ============================================================================
 
 import type { Context } from "@deepseek-ai/cordis";
@@ -15,11 +16,10 @@ import type {
   ToolExecution,
   ToolExecutionResult,
 } from "@deepseek-ai/dsh-tools";
-import { createHash } from "node:crypto";
 import { toolFingerprint } from "../core/identity.js";
-import type { ExecutionReceipt, OutputControlReceipt, TaskMode } from "../core/types.js";
+import type { ExecutionReceipt, TaskMode } from "../core/types.js";
 
-import { POLICY_PRESETS, resolveRiskProofConfig, type RiskProofConfig } from "../config.js";
+import { resolveRiskProofConfig, type RiskProofConfig } from "../config.js";
 import type {
   SecurityDecision,
   SecurityProof,
@@ -32,11 +32,13 @@ import { evaluate, type EnginePolicy } from "../core/engine.js";
 import { detectValueTaints, enrichArgumentTaints, inferKindFromTool, TAINT_BY_KIND } from "../core/taint.js";
 import { evaluateOutputFlow, type OutputFlowDecision } from "../core/output-policy.js";
 import { normalizeOverrides } from "../classification/overrides.js";
-import { ProofStore, newProofId, type ProofStoreStats } from "../proof/proof-store.js";
+import { ProofStore, type ProofStoreStats } from "../proof/proof-store.js";
 import type { ReportSnapshot } from "../experience/types.js";
 import { CapabilityResolver } from "./capability-resolver.js";
-import { buildEnginePolicy } from "./engine-policy.js";
+import { buildEnginePolicy, findRelaxedPolicyRules } from "./engine-policy.js";
 import { outputPayload, postDecisionPayload } from "./output-payload.js";
+import { buildSecurityProof, formatPreExecuteReason, type EvaluatedCallDecision } from "./proof-builder.js";
+import { ReceiptTracker } from "./receipt-tracker.js";
 import { RuntimeState } from "./runtime-state.js";
 import {
   decisionToPreToolDecision,
@@ -54,19 +56,13 @@ function assertCompatibleHost(ctx: Context): void {
 
 export class RiskProofRuntime {
   private readonly diagnostics = new Map<string, unknown>();
-  private readonly pending = new Map<symbol, {
-    proofId?: string;
-    agentId?: string;
-    started: number;
-    gate: ExecutionReceipt["gate"];
-    output?: OutputControlReceipt;
-  }>();
-  private readonly outputFlows = new Map<symbol, OutputFlowDecision>();
+  private readonly receipts: ReceiptTracker;
   private readonly config: RiskProofConfig;
   private readonly state: RuntimeState;
   private readonly proofStore: ProofStore;
   private readonly resolver: CapabilityResolver;
   private readonly enginePolicy: EnginePolicy;
+  private readonly relaxedPolicyRules: readonly string[];
   private readonly logger: ReturnType<Context["logger"]>;
 
   constructor(
@@ -76,12 +72,14 @@ export class RiskProofRuntime {
     assertCompatibleHost(ctx);
     this.config = resolveRiskProofConfig(config);
     this.state = new RuntimeState(this.config);
+    this.receipts = new ReceiptTracker(this.config.proof.maxRecords);
     this.proofStore = new ProofStore({
       maxRecords: this.config.proof.maxRecords,
       file: this.config.proof.file,
     });
     this.resolver = new CapabilityResolver(ctx, normalizeOverrides(this.config.classification.overrides));
     this.enginePolicy = buildEnginePolicy(this.config.policy);
+    this.relaxedPolicyRules = findRelaxedPolicyRules(this.config.policy);
     this.logger = ctx.logger("riskproof");
   }
 
@@ -90,13 +88,7 @@ export class RiskProofRuntime {
     if (this.isDiagnostic(exec)) return next();
     const decision = this.evaluate(exec);
     const proofId = this.recordProof(exec, decision);
-    const guidance = decision.remediations.slice(0, 2).join(" ");
-    const reasonParts = ["RiskProof", decision.reason];
-    const sources = decision.sources.map((source) => source.tool);
-    if (sources.length) reasonParts.push(`Source / 来源: ${[...new Set(sources)].join(" → ")} → ${exec.name}`);
-    if (guidance) reasonParts.push(`Recommended action: ${guidance}`);
-    if (proofId) reasonParts.push(`proof ${proofId}; /riskproof trace`);
-    const reason = reasonParts.join("; ");
+    const reason = formatPreExecuteReason(exec.name, decision, proofId);
     const mine = decisionToPreToolDecision(decision.decision, reason);
 
     if (this.config.mode === "observe" && mine.kind !== "allow") {
@@ -109,22 +101,13 @@ export class RiskProofRuntime {
       const effective = this.config.mode === "observe" || mine.kind === "allow"
         ? await next()
         : mine.kind === "deny" ? mine : mergePreToolDecisions(mine, await next());
-      const receipt: ExecutionReceipt = {
-        gate: effective.kind,
-        outcome: effective.kind === "deny" ? "blocked" : "pending",
-      };
-      if (proofId) {
-        this.settle(proofId, receipt);
-      }
-      if (this.pending.size >= this.config.proof.maxRecords) {
-        this.pending.delete(this.pending.keys().next().value!);
-      }
-      this.pending.set(exec.token, {
+      const receipt = this.receipts.trackPreExecute(exec.token, {
         ...(proofId ? { proofId } : {}),
         agentId: exec.agent?.id,
         started: Date.now(),
         gate: effective.kind,
       });
+      if (proofId) this.settle(proofId, receipt);
       return effective;
     } catch (error) {
       if (proofId) this.settle(proofId, { gate: "error", outcome: "error" });
@@ -174,22 +157,9 @@ export class RiskProofRuntime {
   /** `tools/result` observer body. */
   onResult(exec: ToolExecution, result: ToolExecutionResult): undefined {
     if (this.isDiagnostic(exec)) return undefined;
-    const outputFlow = this.outputFlows.get(exec.token);
-    this.outputFlows.delete(exec.token);
-    const pending = this.pending.get(exec.token);
-    if (pending) {
-      this.pending.delete(exec.token);
-      const output = pending.output;
-      if (pending.proofId) this.settle(pending.proofId, {
-        gate: pending.gate,
-        outcome: pending.gate === "deny" ? "blocked"
-          : output?.action === "block" ? "output_blocked"
-            : result.isError ? "error" : "succeeded",
-        completedAt: new Date().toISOString(),
-        durationMs: Math.max(0, Date.now() - pending.started),
-        ...(output ? { output } : {}),
-      });
-    }
+    const { outputFlow, settledReceipt } = this.receipts.consumeResult(exec.token, result.isError);
+    if (settledReceipt) this.settle(settledReceipt.proofId, settledReceipt.receipt);
+
     // Only authoritative success may record "data obtained". Failures never do.
     if (result.isError) return undefined;
 
@@ -219,12 +189,7 @@ export class RiskProofRuntime {
   /** Remove a disposed agent's session state. */
   disposeAgent(agentId: string): void {
     this.state.dispose(agentId);
-    for (const [token, pending] of this.pending) {
-      if (pending.agentId === agentId) {
-        this.pending.delete(token);
-        this.outputFlows.delete(token);
-      }
-    }
+    this.receipts.disposeAgent(agentId);
   }
 
   /** Proofs recorded by this plugin instance (for diagnostics / tests). */
@@ -252,11 +217,7 @@ export class RiskProofRuntime {
       outputEnabled: this.config.output.enabled,
       persistent: !!this.config.proof.file,
       outputBlockedTaints: [...this.config.output.blockedTaints],
-      relaxedPolicyRules: Object.entries(POLICY_PRESETS.balanced).filter(([field, baseline]) => {
-        const rank = { allow: 0, ask: 1, deny: 2 };
-        const effective = this.config.policy[field] as "allow" | "ask" | "deny";
-        return rank[effective] < rank[baseline];
-      }).map(([field]) => field),
+      relaxedPolicyRules: [...this.relaxedPolicyRules],
       limit: this.config.proof.maxRecords,
       proofs: this.proofStore.list().filter((proof) => session !== undefined && proof.scopeId === session.scopeId),
     };
@@ -313,23 +274,8 @@ export class RiskProofRuntime {
   }
 
   private rememberOutput(exec: ToolExecution, flow: OutputFlowDecision): void {
-    if (this.outputFlows.size >= this.config.proof.maxRecords) {
-      this.outputFlows.delete(this.outputFlows.keys().next().value!);
-    }
-    this.outputFlows.set(exec.token, flow);
-    const output: OutputControlReceipt = {
-      action: flow.action === "block" && this.config.mode === "observe" ? "would_block" : flow.action,
-      taints: [...flow.taints],
-      declassifiedTaints: [...flow.declassifiedTaints],
-    };
-    const pending = this.pending.get(exec.token);
-    if (!pending) return;
-    pending.output = output;
-    if (pending.proofId) this.settle(pending.proofId, {
-      gate: pending.gate,
-      outcome: "pending",
-      output,
-    });
+    const pendingSettlement = this.receipts.rememberOutput(exec.token, flow, this.config.mode);
+    if (pendingSettlement) this.settle(pendingSettlement.proofId, pendingSettlement.receipt);
   }
 
   private outputBlockDecision(flow: OutputFlowDecision): PostToolDecision {
@@ -345,7 +291,7 @@ export class RiskProofRuntime {
   private evaluate(
     exec: Pick<ToolExecution, "name" | "arguments" | "agent" | "callId" | "parent">,
     preview = false,
-  ): SecurityDecision & Required<Pick<SecurityProof, "identity" | "sources">> {
+  ): EvaluatedCallDecision {
     const capabilities = preview ? this.resolver.inspect(exec.name, exec.agent) : this.resolver.resolve(exec.name, exec.agent);
     const session = preview ? this.state.preview(exec.agent?.id) : this.state.get(exec.agent?.id);
     const definition = this.ctx.tools.get(exec.name, exec.agent) ?? this.ctx.tools.get(exec.name);
@@ -391,34 +337,19 @@ export class RiskProofRuntime {
     };
   }
 
-  private recordProof(exec: ToolExecution, decision: SecurityDecision & Required<Pick<SecurityProof, "identity" | "sources">>): string | undefined {
+  private recordProof(exec: ToolExecution, decision: EvaluatedCallDecision): string | undefined {
     if (!this.config.proof.enabled) return undefined;
-    const proof: SecurityProof = {
-      scopeId: this.state.get(exec.agent?.id).scopeId,
+    const session = this.state.get(exec.agent?.id);
+    const proof = buildSecurityProof({
+      scopeId: session.scopeId,
       mode: this.config.mode,
-      taskMode: this.state.get(exec.agent?.id).taskMode,
-      identity: decision.identity,
-      sources: decision.sources,
-      proofId: newProofId(exec.name, decision.decision, decision.timestamp),
-      tool: exec.name,
+      taskMode: session.taskMode,
+      toolName: exec.name,
       capabilities: this.resolver.resolve(exec.name, exec.agent),
-      callId: createHash("sha256").update(this.state.get(exec.agent?.id).scopeId + String(exec.callId)).digest("hex").slice(0, 24),
+      rawCallId: String(exec.callId),
       nested: exec.parent !== undefined,
-      decision: decision.decision,
-      riskLevel: decision.riskLevel,
-      matchedRules: decision.matchedRules.map((rule) => ({
-        id: rule.id,
-        triggeredArgs: [...rule.triggeredArgs],
-        evidence: [...rule.evidence],
-        remediation: rule.remediation,
-      })),
-      provenanceSummary: decision.provenance,
-      taintSummary: decision.taints,
-      toolchain: decision.toolchain,
-      reason: decision.reason,
-      remediations: [...decision.remediations],
-      timestamp: decision.timestamp,
-    };
+      decision,
+    });
     try {
       return this.proofStore.save(proof);
     } catch (error) {

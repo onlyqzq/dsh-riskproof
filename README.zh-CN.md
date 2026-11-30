@@ -14,7 +14,13 @@ RiskProof 为 DeepSeek Harness 追踪跨工具数据流、拦截敏感工具输�
 只需 Node.js 22.19+，一条命令运行四项模拟防护：
 
 ```bash
-npx --yes --package=dsh-riskproof@0.7.0 riskproof-demo --language zh-CN
+npx --yes --package=dsh-riskproof@0.8.0 riskproof-demo --language zh-CN
+```
+
+也可直接在终端对单次合成调用运行离线策略试算：
+
+```bash
+npx --yes --package=dsh-riskproof@0.8.0 riskproof-demo explain bash '{"command":"cat ~/.ssh/id_rsa"}' --language zh-CN
 ```
 
 无需 DSH profile、模型 API key 或克隆仓库。npm 会下载包；安装后的演练使用默认
@@ -27,7 +33,7 @@ balanced 策略在本地运行，展示网页内容影响命令、客户数据�
 需要 Node.js 22.19+，并已安装 DSH 和 pnpm：
 
 ```bash
-dsh plugin --profile web add dsh-riskproof@0.7.0
+dsh plugin --profile web add dsh-riskproof@0.8.0
 dsh --profile web --dump-config
 ```
 
@@ -47,11 +53,11 @@ dsh --profile web --dump-config
 | 兼容性 | 已验证范围 |
 | --- | --- |
 | Node.js | 22.19+；具体 CI 矩阵见 [工作流](.github/workflows/ci.yml) |
-| DSH | 安装与工具管线：0.1.0-rc.7、0.1.2-rc.1、0.2.1-rc.4；Web：0.1.2-rc.1、0.2.1-rc.4 |
+| DSH | 安装与工具管线：0.1.0-rc.7、0.1.2-rc.1、0.2.1-rc.4、0.2.2-rc.5；Web：0.1.2-rc.1、0.2.1-rc.4、0.2.2-rc.5 |
 | 模型 | 确定性规则引擎不需要审查模型或额外 API key |
 | 语言 | 浮标、概览与报告支持中文／英文：`experience.language: zh-CN` 或 `en` |
 
-较新 DSH 版本需要另做兼容性验证。历史 0.1 版本证据见 [验收记录](docs/v0.3-validation.md)，当前版本见 [v0.7 验收](docs/growth-plan.zh-CN.md#v07-验收记录)。
+较新 DSH 版本需要另做兼容性验证。历史 0.1 版本证据见 [验收记录](docs/v0.3-validation.md)，当前版本见 [v0.8 迭代记录](docs/v0.8-iteration.zh-CN.md)。
 
 ## 从这里开始
 
@@ -163,7 +169,7 @@ RiskProof 是 DSH Tool Runtime 之上的一层安全策略，而不是另一套 
 npm ci
 mkdir -p artifacts
 npm pack --pack-destination artifacts
-dsh plugin --profile web add ./artifacts/dsh-riskproof-0.7.0.tgz
+dsh plugin --profile web add ./artifacts/dsh-riskproof-0.8.0.tgz
 
 # 确认包内 patch 已被组合
 dsh --profile web --dump-config
@@ -171,8 +177,8 @@ dsh --profile web --dump-config
 
 该包声明了 DSH bundle，`plugin add` 自动组合 `riskproof` 行。重启该 profile 后，即可看到常驻安全浮标；点击查看当前对话概览。支持原生命令的界面也可通过 `/` 搜索 RiskProof。
 
-当前版本为 **0.7.0**。完整步骤见 [安装与更新](docs/installation.md)。
-已验证 DSH 0.1.0-rc.7、0.1.2-rc.1 和 0.2.1-rc.4 的安装、命令、工具管线与 HTTP 路由。DSH 0.1.2-rc.1 中文与 0.2.1-rc.4 英文的 Chrome 桌面和窄屏 Web 验收均通过，含真实 Agent 管线的来源拦截和只读拦截（本地模拟模型驱动）。详见 [v0.7 验收记录](docs/growth-plan.zh-CN.md#v07-验收记录) 和 [Web 操作步骤](docs/web-acceptance.zh-CN.md)。
+当前版本为 **0.8.0**。完整步骤见 [安装与更新](docs/installation.md)。
+已验证 DSH 0.1.0-rc.7、0.1.2-rc.1、0.2.1-rc.4 和 0.2.2-rc.5 的安装、命令、工具管线与 HTTP 路由。DSH 0.1.2-rc.1 中文与 0.2.1-rc.4 英文的 Chrome 桌面和窄屏 Web 验收均通过，含真实 Agent 管线的来源拦截和只读拦截（本地模拟模型驱动）。详见 [v0.8 迭代记录](docs/v0.8-iteration.zh-CN.md)、[v0.7 验收记录](docs/growth-plan.zh-CN.md#v07-验收记录) 和 [Web 操作步骤](docs/web-acceptance.zh-CN.md)。
 
 如需调整，可在随后加载的 profile `cordis.patch.yml` 中覆盖 bundle 行：
 
@@ -362,12 +368,19 @@ RiskProof **不能替代**：
 - 中英文防护检查与配置缺口处理建议
 - 结构化凭据字段识别与不执行工具的策略试算
 
-### v0.7（当前版本）
+### v0.7（已完成）
 
 - 无需 DSH profile 或模型配置的终端演练
 - Web 首次使用的命令引导
 - DSH 0.2 兼容与真实宿主验收矩阵
 - 每周公开下载快照与明确日期的对比窗口
+
+### v0.8（当前版本）
+
+- 有界、纯加法的命令归一化（包装器、子 Shell、变量展开与执行原语编码）
+- Shell 命令内的敏感路径读写门控及编程代理凭据库覆盖
+- 零宿主 `riskproof-demo explain <tool> <JSON>` 离线策略试算
+- 运行时适配器职责拆分、全量规则双语提示统一与 DSH 0.2.2（`@latest`）宿主验证
 
 ### 后续
 

@@ -14,7 +14,8 @@ import type { Decision, MatchedRule, RiskLevel, SecurityDecision, TaintLabel, To
 import { higherRisk, stricterDecision } from "./types.js";
 import { findDestinations, isExternalDomain } from "./destination.js";
 import { analyzeCommandRisks } from "./command-risk.js";
-import { findSensitivePaths } from "./path-policy.js";
+import { findSensitivePaths, type SensitivePathFinding } from "./path-policy.js";
+import { analyzeShellSensitivePaths } from "./shell-paths.js";
 import { DEFAULT_POLICY, type EnginePolicy } from "./policy.js";
 import { buildView } from "./rules/context.js";
 import { RULES } from "./rules/index.js";
@@ -35,12 +36,16 @@ export function evaluate(
     capability === "PRIVATE_ACCESS" || capability === "CREDENTIAL_ACCESS" || capability === "LOCAL_MUTATION");
   const hasExternalAction = context.tool.capabilities.includes("EXTERNAL_ACTION");
   const destinations = hasExternalAction ? findDestinations(context.args) : [];
+  const sensitivePaths = mergeSensitivePaths(
+    hasPathAccess ? findSensitivePaths(context.args, policy.sensitivePathPatterns) : [],
+    hasCodeExecution ? analyzeShellSensitivePaths(context.args, policy.sensitivePathPatterns) : [],
+  );
   const ctx: ExtendedToolSecurityContext = {
     ...context,
     policy,
     analysis: {
       commandRisks: hasCodeExecution ? analyzeCommandRisks(context.args) : [],
-      sensitivePaths: hasPathAccess ? findSensitivePaths(context.args, policy.sensitivePathPatterns) : [],
+      sensitivePaths,
       destinations,
       externalDestinations: destinations.filter((destination) =>
         isExternalDomain(destination.target, context.internalDomains ?? policy.internalDomains)),
@@ -89,6 +94,23 @@ export function evaluate(
     toolchain: { ...context.toolchain, path: [...context.toolchain.path] },
     timestamp: referenceTime ?? new Date().toISOString(),
   };
+}
+
+function mergeSensitivePaths(
+  structured: readonly SensitivePathFinding[],
+  shell: readonly SensitivePathFinding[],
+): SensitivePathFinding[] {
+  if (shell.length === 0) return [...structured];
+  if (structured.length === 0) return [...shell];
+  const merged = new Map<string, SensitivePathFinding>();
+  for (const finding of [...structured, ...shell]) {
+    const key = `${finding.field}\0${finding.category}`;
+    const existing = merged.get(key);
+    if (!existing || (existing.access !== "mutation" && finding.access === "mutation")) {
+      merged.set(key, finding);
+    }
+  }
+  return [...merged.values()];
 }
 
 function copyStringMap(map: Record<string, string[]>): Record<string, string[]> {

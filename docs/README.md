@@ -39,6 +39,7 @@
 
 这些文档记录对应版本的设计背景和验证结果；当前配置与操作方式以使用指南为准。
 
+- [v0.8 命令归一化、Shell 凭据路径门控与架构重构](v0.8-iteration.zh-CN.md) — cc-safety-net、dsh-perm-gate 与 dsh-trust-check 调研及实现边界
 - [dsh-vault 调研与防护检查迭代](vault-benchmark.zh-CN.md)
 - [v0.6 凭据字段识别与执行前试算](v0.6-iteration.zh-CN.md) — dsh-vault 与 permission-rules 调研及验收范围
 - [dsh-auto-review 调研与本轮优化](auto-review-benchmark.zh-CN.md)

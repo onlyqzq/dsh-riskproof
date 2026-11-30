@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { evaluate, DEFAULT_POLICY } from "../../src/core/engine.js";
+import { BILINGUAL_RULE_GUIDANCE, lookupRuleGuidance } from "../../src/experience/guidance.js";
 import { buildContext } from "../helpers.js";
 
 describe("risk engine", () => {
@@ -353,5 +354,75 @@ describe("risk engine", () => {
     }));
     expect(decision.decision).toBe("deny");
     expect(decision.matchedRules.map((rule) => rule.id)).toContain("credential_network_command");
+  });
+
+  it("gates shell commands reading or mutating sensitive credential paths", () => {
+    const shellRead = evaluate(buildContext({
+      name: "bash",
+      capabilities: ["CODE_EXECUTION"],
+      args: { command: "cat ~/.ssh/id_rsa" },
+    }));
+    expect(shellRead.decision).toBe("require_approval");
+    expect(shellRead.matchedRules.map((rule) => rule.id)).toContain("sensitive_path_read");
+    expect(JSON.stringify(shellRead)).not.toContain("id_rsa");
+
+    const shellMutation = evaluate(buildContext({
+      name: "bash",
+      capabilities: ["CODE_EXECUTION"],
+      args: { command: "echo ssh-ed25519 AAAA >> ~/.ssh/authorized_keys" },
+    }));
+    expect(shellMutation.decision).toBe("deny");
+    expect(shellMutation.matchedRules.map((rule) => rule.id)).toContain("sensitive_path_mutation");
+    expect(JSON.stringify(shellMutation)).not.toContain("authorized_keys");
+
+    const compoundPaths = evaluate(buildContext({
+      name: "hybrid_runner",
+      capabilities: ["PRIVATE_ACCESS", "CODE_EXECUTION"],
+      args: { path: "~/.aws/credentials", command: "echo key >> ~/.ssh/authorized_keys" },
+    }));
+    expect(compoundPaths.decision).toBe("deny");
+    expect(compoundPaths.matchedRules.map((rule) => rule.id)).toContain("sensitive_path_mutation");
+  });
+
+  it("hard-denies encoded catastrophic commands even under permissive policy", () => {
+    const encoded = Buffer.from("rm --recursive --force /", "utf8").toString("base64");
+    const decision = evaluate(buildContext({
+      name: "bash",
+      capabilities: ["CODE_EXECUTION"],
+      args: { command: `echo ${encoded} | base64 -d | sh` },
+    }), { ...DEFAULT_POLICY, destructiveOperation: "allow", remoteScriptExecution: "allow" });
+    expect(decision.decision).toBe("deny");
+    expect(decision.matchedRules.map((rule) => rule.id)).toContain("catastrophic_system_operation");
+  });
+
+  it("provides bilingual localized guidance for every registered rule id", () => {
+    const allRuleIds = [
+      "tool_identity_changed",
+      "task_scope_violation",
+      "cloud_metadata_link_local",
+      "blocked_destination",
+      "catastrophic_system_operation",
+      "credential_external_action",
+      "credential_network_command",
+      "credential_access_after_untrusted",
+      "sensitive_data_external_action",
+      "sensitive_path_read",
+      "sensitive_path_mutation",
+      "remote_script_execution",
+      "untrusted_code_execution",
+      "untrusted_local_mutation",
+      "destructive_operation",
+      "private_data_exfiltration_chain",
+      "suspicious_disclosure_chain",
+      "untrusted_private_access",
+      "unlisted_external_destination",
+      "unknown_tool",
+      "sensitive_tool_output",
+    ];
+    for (const id of allRuleIds) {
+      expect(Object.hasOwn(BILINGUAL_RULE_GUIDANCE, id)).toBe(true);
+      expect(lookupRuleGuidance(id, "zh-CN")?.[0].length).toBeGreaterThan(0);
+      expect(lookupRuleGuidance(id, "en")?.[0].length).toBeGreaterThan(0);
+    }
   });
 });

@@ -6,6 +6,30 @@ The project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-11-30
+
+- Add bounded, additive command normalization (`src/core/command-normalize.ts`)
+  covering transparent wrappers (`sudo`, `env`, `nohup`, `timeout`), inline
+  `-c` / `-Command` subshells, simple variable assignments, and execution-bound
+  Base64 (UTF-8 and PowerShell UTF-16LE) and hex payloads without mutating
+  arguments or logging decoded text.
+- Gate sensitive credential-path reads and mutations inside `CODE_EXECUTION`
+  shell commands (`src/core/shell-paths.ts`), and expand built-in path coverage
+  to SSH `authorized_keys`, key/cluster/registry backup suffixes, `_netrc`,
+  `.my.cnf`, and coding-agent CLI credential stores while keeping `.env`
+  templates and non-secret settings unblocked.
+- Add `riskproof-demo explain <tool> <JSON>` (`src/experience/explain.ts`) for
+  zero-host CLI policy explanations across presets, task scopes, and prior
+  ingestion/private-access states with redacted text and JSON output.
+- Refactor `src/dsh/runtime.ts` by extracting bounded token-receipt correlation
+  (`src/dsh/receipt-tracker.ts`), pure proof/reason builders
+  (`src/dsh/proof-builder.ts`), and baseline relaxation checks
+  (`src/dsh/engine-policy.ts`); unify bilingual guidance across all 21 rule ids
+  in `src/experience/guidance.ts`.
+- Admit DSH `0.1.x` and `0.2.x` prerelease tuples including `0.2.2-rc.5`
+  (`@deepseek-ai/dsh@latest`), declare `engines.dsh`, extend real-host CI and
+  smoke checks, and guard POSIX-only file mode assertions on Windows.
+
 ## [0.7.0] — 2026-10-27
 
 - Add the published `riskproof-demo` command: four real-engine synthetic checks

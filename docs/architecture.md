@@ -60,9 +60,11 @@ RiskProof is a single Cordis plugin (`dsh-riskproof`) layered over the DSH Tool 
 | `src/demo.ts` | Standalone synthetic rehearsal command; imports the pure engine path without a DSH host. |
 | `src/config.ts` | Schemastery schema; the single source of deployment tunables. |
 | `src/dsh/runtime.ts` | DSH adapter: `ToolExecution` → `ToolSecurityContext` → `PreToolDecision`; `ToolExecutionResult` → state updates. |
+| `src/dsh/receipt-tracker.ts` | Bounded opaque runtime-token correlation for pre-execute gates, output flows and settlements. |
+| `src/dsh/proof-builder.ts` | Pure pre-execution reason formatting and privacy-preserving `SecurityProof` assembly. |
 | `src/dsh/decisions.ts` | Decision mapping (`require_approval` ↔ `ask`) and monotonic merge. |
 | `src/dsh/capability-resolver.ts` | Global/scoped capability caches and tool-change invalidation. |
-| `src/dsh/engine-policy.ts` | Translate deployment config decisions to core policy. |
+| `src/dsh/engine-policy.ts` | Translate deployment config decisions to core policy and compare against `balanced` defaults. |
 | `src/dsh/output-payload.ts` | Select original and downstream-replaced result projections for inspection. |
 | `src/dsh/runtime-state.ts` | Per-session state isolation. |
 | `src/core/engine.ts` | Prepare detector inputs and aggregate rule results monotonically; preserve the public engine API. |
@@ -72,13 +74,17 @@ RiskProof is a single Cordis plugin (`dsh-riskproof`) layered over the DSH Tool 
 | `src/core/taint.ts` | Source inference + value-based taint detection. |
 | `src/core/output-policy.ts` | Pure output-label policy and trusted declassification. |
 | `src/core/destination.ts` | External destination / cloud-metadata detection. |
-| `src/core/path-policy.ts` | Sensitive credential-path detection with bounded operator globs. |
+| `src/core/path-policy.ts` | Sensitive credential-path detection (including backup variants and coding-agent stores) with bounded operator globs. |
+| `src/core/shell-paths.ts` | Bounded extraction of sensitive credential-path reads and mutations inside `CODE_EXECUTION` shell commands. |
+| `src/core/command-normalize.ts` | Bounded, additive normalization of wrappers, inline subshells, simple variables and execution-bound Base64/hex payloads. |
 | `src/core/command-risk.ts` | Bounded high-confidence destructive/network command checks. |
 | `src/classification/` | Capability vocabulary, classifier, overrides. |
 | `src/provenance/` | Bounded ContextTracker + ProvenanceMapper. |
 | `src/toolchain/guard.ts` | Cross-tool EIT/PAT/NAT state. |
 | `src/proof/` | Privacy-preserving ProofStore + redaction. |
 | `src/experience/types.ts` | Explicit report snapshot contract, independent of the DSH runtime class. |
+| `src/experience/guidance.ts` | Unified bilingual (`zh-CN` / `en`) rule titles and remediations across all 21 rule ids. |
+| `src/experience/explain.ts` | Zero-host CLI policy evaluator (`riskproof-demo explain`). |
 | `src/experience/` | Host-independent text reports, redacted dashboard snapshots and isolated rehearsals. |
 | `src/dsh/experience.ts` | Native commands and the read-only report tool. |
 | `src/dsh/dashboard.ts` | Read-only status endpoint on the host's authenticated RPC connection. |

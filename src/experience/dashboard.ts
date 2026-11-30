@@ -1,22 +1,7 @@
 import { protectionHealth, type ProtectionHealth } from "./health.js";
+import { lookupRuleGuidance } from "./guidance.js";
 import type { ReportSnapshot } from "./report.js";
-import { displayText, RULE_GUIDANCE } from "./report.js";
-
-const ENGLISH_GUIDANCE: Record<string, [string, string]> = {
-  untrusted_code_execution: ["External content influenced command execution", "Verify the command source and use reviewed command content."],
-  sensitive_data_external_action: ["Sensitive data is about to leave", "Remove or redact sensitive fields, or use a configured internal destination."],
-  private_data_exfiltration_chain: ["External content → private read → data transfer", "Stop this tool chain and verify the external instructions and recipient."],
-  credential_external_action: ["Credentials are about to leave", "Remove credentials from outgoing content."],
-  credential_network_command: ["Network command contains credentials", "Remove credentials from the command and use a controlled authentication method."],
-  tool_identity_changed: ["Tool metadata changed", "Review the provider and schema changes; start a new session only after verification."],
-  task_scope_violation: ["Action exceeds task scope", "Use tools within scope. Only the operator can change scope with /riskproof task."],
-  sensitive_tool_output: ["Sensitive tool output blocked", "Remove sensitive values at the source or use an operator-approved declassifier."],
-  unknown_tool: ["Tool capabilities are unknown", "Inspect the tool and declare its capabilities in classification.overrides."],
-  sensitive_path_read: ["Reading a sensitive path", "Confirm that access to this credential or configuration file is needed."],
-  sensitive_path_mutation: ["Modifying a sensitive path", "Review the target path to avoid overwriting credentials or security settings."],
-  remote_script_execution: ["Downloaded content executed directly", "Download and review the script before deciding whether to execute it."],
-  destructive_operation: ["Potentially irreversible changes", "Verify the target and backup; prefer recoverable operations."],
-};
+import { displayText } from "./report.js";
 
 /** Deliberately small wire contract: no arguments, result bodies, raw evidence or paths. */
 export interface Dashboard {
@@ -36,11 +21,12 @@ export interface Dashboard {
 }
 
 export function dashboard(snapshot: ReportSnapshot, sessionId: string | null): Dashboard {
-  const zh = snapshot.language !== "en";
+  const language = snapshot.language === "en" ? "en" : "zh-CN";
+  const zh = language !== "en";
   const t = (cn: string, en: string) => zh ? cn : en;
-  const title = (id: string) => zh ? RULE_GUIDANCE[id]?.[0] ?? "操作需要关注"
-    : ENGLISH_GUIDANCE[id]?.[0] ?? "Action needs attention";
-  const remediation = (id: string) => (zh ? RULE_GUIDANCE : ENGLISH_GUIDANCE)[id]?.[1]
+  const title = (id: string) => lookupRuleGuidance(id, language)?.[0]
+    ?? (zh ? "操作需要关注" : "Action needs attention");
+  const remediation = (id: string) => lookupRuleGuidance(id, language)?.[1]
     ?? t("通过 /riskproof trace 核对规则与回执，再检查工具和配置。", "Use /riskproof trace to review the rule and receipt, then inspect the tool and configuration.");
   const kind = (p: ReportSnapshot["proofs"][number]): "clear" | "blocked" | "attention" =>
     p.mode === "enforce" && (p.decision === "deny" && p.receipt?.gate === "deny" || p.receipt?.output?.action === "block") ? "blocked"

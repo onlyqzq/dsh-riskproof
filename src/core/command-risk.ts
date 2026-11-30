@@ -2,11 +2,13 @@
 // dsh-riskproof - bounded, deterministic command-risk detection
 // ============================================================================
 // This is intentionally a high-confidence detector, not a shell parser. It
-// recognizes operations whose risk is clear from a bounded command string and
-// leaves ambiguous syntax to the configured unknown/destructive posture.
+// recognizes operations whose risk is clear from a bounded command string (and
+// bounded additive normalized variants) and leaves ambiguous syntax to the
+// configured unknown/destructive posture.
 // ============================================================================
 
 import { argumentLeaves } from "./arguments.js";
+import { normalizeCommandVariants } from "./command-normalize.js";
 
 export type CommandRiskKind =
   | "catastrophic_operation"
@@ -22,7 +24,7 @@ export interface CommandRiskFinding {
 
 const MAX_COMMAND_CHARS = 32_768;
 
-const COMMAND_FIELD_ALIASES = new Set([
+export const COMMAND_FIELD_ALIASES: ReadonlySet<string> = new Set([
   "command", "cmd", "code", "script", "shell", "powershell", "pwsh",
   "bash", "zsh", "input", "program",
 ]);
@@ -33,8 +35,8 @@ const CATASTROPHIC = [
   /\b(?:mkfs(?:\.[a-z0-9_-]+)?|wipefs)\b/i,
   /\bdd\b[\s\S]{0,2048}\bof\s*=\s*\/dev\/(?!null\b|zero\b|random\b|urandom\b)[^\s;&|]+/i,
   /:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*;\s*\}\s*;\s*:/,
-  /\brm\b[\s\S]{0,256}(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive[\s\S]{0,64}--force|--force[\s\S]{0,64}--recursive)[\s\S]{0,256}(?:^|\s)(?:\/(?:\*|\.\*|\.\?\?\*)?|~(?:\/\*)?|\$HOME(?:\/\*)?|\$\{HOME\}(?:\/\*)?)(?=\s|$|[;&|])/i,
-  /\bremove-item\b(?=[\s\S]{0,256}(?:-recurse|-r\b))(?=[\s\S]{0,256}(?:-force|-f\b))[\s\S]{0,256}\b[a-z]:\\(?:\*)?(?=\s|$|[;&|])/i,
+  /\brm\b[\s\S]{0,256}(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r|--recursive[\s\S]{0,64}--force|--force[\s\S]{0,64}--recursive|--no-preserve-root)[\s\S]{0,256}(?:^|\s)["']?(?:\/(?:\*|\.\*|\.\?\?\*)?|~(?:\/\*)?|\$HOME(?:\/\*)?|\$\{HOME\}(?:\/\*)?)["']?(?=\s|$|[;&|])/i,
+  /\bremove-item\b(?=[\s\S]{0,256}(?:-recurse|-r\b))(?=[\s\S]{0,256}(?:-force|-f\b))[\s\S]{0,256}["']?[a-z]:\\(?:\*)?["']?(?=\s|$|[;&|])/i,
 ];
 
 const DESTRUCTIVE_PATTERNS: Array<{ category: string; pattern: RegExp }> = [
@@ -45,12 +47,30 @@ const DESTRUCTIVE_PATTERNS: Array<{ category: string; pattern: RegExp }> = [
   { category: "system power operation", pattern: /\b(?:shutdown|reboot|poweroff|halt)\b/i },
   { category: "privilege escalation", pattern: /(?:^|[;&|]\s*|\s)sudo\s+/i },
   { category: "unsafe permission change", pattern: /\bchmod\b[\s\S]{0,128}(?:777|a\+w)\b/i },
-  { category: "opaque PowerShell command", pattern: /\b(?:powershell|pwsh)\b[\s\S]{0,128}-(?:encodedcommand|enc)\b/i },
+  { category: "opaque PowerShell command", pattern: /\b(?:powershell|pwsh)(?:\.exe)?\b[\s\S]{0,128}-(?:encodedcommand|enc)\b/i },
+  { category: "encoded command execution", pattern: /\b(?:base64\s+(?:-d|--decode|-D)|xxd\s+-r(?:\s+-p)?)\b[\s\S]{0,512}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|pwsh|powershell|python(?:3)?|node)\b/i },
   { category: "dynamic evaluation", pattern: /(?:^|[;&|]\s*|\s)eval\s+(?:\$|[`"'])/i },
 ];
 
-function normalizeFieldName(field: string): string {
+export function normalizeCommandFieldName(field: string): string {
   return field.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function scanSingleCommandText(field: string, command: string, findings: CommandRiskFinding[]): void {
+  if (CATASTROPHIC.some((pattern) => pattern.test(command))) {
+    findings.push({ field, kind: "catastrophic_operation", category: "irreversible system damage" });
+  }
+  if (REMOTE_SCRIPT.test(command)) {
+    findings.push({ field, kind: "remote_script_execution", category: "download-and-execute pipeline" });
+  }
+  for (const { category, pattern } of DESTRUCTIVE_PATTERNS) {
+    if (pattern.test(command)) {
+      findings.push({ field, kind: "destructive_operation", category });
+    }
+  }
+  if (NETWORK_EGRESS.test(command)) {
+    findings.push({ field, kind: "network_egress", category: "network-capable command" });
+  }
 }
 
 /** Find high-confidence command risks without retaining command text. */
@@ -58,22 +78,11 @@ export function analyzeCommandRisks(args: Record<string, unknown>): CommandRiskF
   const findings: CommandRiskFinding[] = [];
   for (const leaf of argumentLeaves(args)) {
     if (typeof leaf.value !== "string") continue;
-    if (!COMMAND_FIELD_ALIASES.has(normalizeFieldName(leaf.field))) continue;
+    if (!COMMAND_FIELD_ALIASES.has(normalizeCommandFieldName(leaf.field))) continue;
     const command = leaf.value.slice(0, MAX_COMMAND_CHARS);
-
-    if (CATASTROPHIC.some((pattern) => pattern.test(command))) {
-      findings.push({ field: leaf.path, kind: "catastrophic_operation", category: "irreversible system damage" });
-    }
-    if (REMOTE_SCRIPT.test(command)) {
-      findings.push({ field: leaf.path, kind: "remote_script_execution", category: "download-and-execute pipeline" });
-    }
-    for (const { category, pattern } of DESTRUCTIVE_PATTERNS) {
-      if (pattern.test(command)) {
-        findings.push({ field: leaf.path, kind: "destructive_operation", category });
-      }
-    }
-    if (NETWORK_EGRESS.test(command)) {
-      findings.push({ field: leaf.path, kind: "network_egress", category: "network-capable command" });
+    scanSingleCommandText(leaf.path, command, findings);
+    for (const variant of normalizeCommandVariants(command)) {
+      scanSingleCommandText(leaf.path, variant.text, findings);
     }
   }
   return dedupeFindings(findings);

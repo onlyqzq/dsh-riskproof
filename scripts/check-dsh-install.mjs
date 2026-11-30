@@ -23,18 +23,24 @@ const evidence = { dsh: run(["--version"]).trim(), tarball, testHome, checks: []
 evidence.sha256 = createHash("sha256").update(readFileSync(tarball)).digest("hex");
 const versionSuffix = evidence.dsh.replace(/[^a-zA-Z0-9.-]/g, "_");
 let hasSdkRpc = false;
+let hasDedicatedNativeExecutor = false;
 for (const profile of ["web", "sdk"]) {
   run(["plugin", "--profile", profile, "add", tarball]);
   const config = run(["--profile", profile, "--dump-config"]);
-  if (profile === "sdk") hasSdkRpc = config.includes("@deepseek-ai/dsh-sdk-jsonrpc-server");
+  if (profile === "sdk") {
+    hasSdkRpc = config.includes("@deepseek-ai/dsh-sdk-jsonrpc-server");
+    hasDedicatedNativeExecutor = config.includes("@deepseek-ai/dsh-tool-executor-native");
+  }
   if (!/name: dsh-riskproof/.test(config)) throw new Error(`${profile}: missing RiskProof bundle`);
   writeFileSync(join(artifacts, `dsh-${profile}-composed.yml`), config);
   evidence.checks.push(`${profile}: exact tarball installed and bundle composed`);
 }
 // New hosts provide an SDK RPC profile; older hosts treat "sdk" as a custom
-// base profile. Both exercise the real tools pipeline without TCP listeners.
+// base profile. DSH 0.2.2+ splits native tool execution into a dedicated
+// `tool-executor-native` plugin instead of `tools.config.mode: native`.
 const patch = join(testHome, "smoke.patch.yml");
-writeFileSync(patch, `- id: tools\n  config:\n    mode: native\n- insert:\n    - id: riskproof-install-fixture\n      name: ${JSON.stringify(join(root, "scripts/dsh-smoke-fixture.mjs"))}\n`);
+const toolsModePatch = hasDedicatedNativeExecutor ? "" : "- id: tools\n  config:\n    mode: native\n";
+writeFileSync(patch, `${toolsModePatch}- insert:\n    - id: riskproof-install-fixture\n      name: ${JSON.stringify(join(root, "scripts/dsh-smoke-fixture.mjs"))}\n`);
 const result = await runSmokeProcess(dsh, ["--profile", "sdk", "--patch", patch], {
   env, shutdown: hasSdkRpc ? "jsonrpc" : "sigterm",
 });

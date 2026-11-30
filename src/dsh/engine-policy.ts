@@ -1,6 +1,12 @@
-import type { RiskProofConfig } from "../config.js";
+import { POLICY_PRESETS, type ConfigDecision, type RiskProofConfig } from "../config.js";
 import type { EnginePolicy } from "../core/policy.js";
 import { configDecisionToInternal } from "./decisions.js";
+
+const CONFIG_DECISION_RANK: Readonly<Record<ConfigDecision, number>> = {
+  allow: 0,
+  ask: 1,
+  deny: 2,
+};
 
 /** Translate deployment decisions into core policy vocabulary. */
 export function buildEnginePolicy(config: RiskProofConfig["policy"]): EnginePolicy {
@@ -23,3 +29,12 @@ export function buildEnginePolicy(config: RiskProofConfig["policy"]): EnginePoli
   };
 }
 
+/** Identify configurable rules whose effective posture is weaker than `balanced`. */
+export function findRelaxedPolicyRules(config: RiskProofConfig["policy"]): string[] {
+  return Object.entries(POLICY_PRESETS.balanced)
+    .filter(([field, baseline]) => {
+      const effective = config[field] as ConfigDecision;
+      return CONFIG_DECISION_RANK[effective] < CONFIG_DECISION_RANK[baseline];
+    })
+    .map(([field]) => field);
+}

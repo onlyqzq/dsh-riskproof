@@ -158,3 +158,29 @@ Output traversal is bounded; evaluation failure continues to block in enforce mo
 Detected output labels cannot be removed by trusted declassification. Existing conservative
 tool-source labels are unchanged; there is no vault or permission-plugin exemption.
 See [policy previews and credential fields](policy-preview.md).
+
+## v0.8 additions and limits
+
+Bounded command normalization (`src/core/command-normalize.ts`) peels transparent wrappers,
+inline `-c` / `-Command` subshells, simple literal variable assignments, and Base64/hex
+payloads only when paired with an explicit execution primitive (`-EncodedCommand`,
+`base64 -d | sh`, `eval`). Normalization is strictly additive and capped at 4 KiB input,
+depth 3, 8 variants and an 85% printable-character threshold. Decoded strings are ephemeral
+in-memory detector inputs and are never written back to `exec.arguments`, proofs, logs or
+UI snapshots. Arbitrary shell syntax, external script files and multi-step obfuscation
+remain outside this heuristic and still require host sandboxing.
+
+Shell credential-path inspection (`src/core/shell-paths.ts`) applies `sensitive_path_read`
+and `sensitive_path_mutation` to `CODE_EXECUTION` commands that directly read, redirect into
+or modify built-in or operator-configured credential paths, including SSH `authorized_keys`,
+backup suffixes and common coding-agent CLI credential stores. Proofs record only the
+argument field name and abstract category. Indirect reads through opaque helper scripts or
+unrecognized path indirection are not detected at `pre-execute`, though sensitive values
+returned to model context remain subject to `post-execute` output gating.
+
+`riskproof-demo explain` runs the pure classifier, taint detector and policy engine locally
+without a DSH host, file access or network activity, and omits supplied values and paths.
+Static capability scanners (such as `dsh-trust-check`) will observe `appendFileSync` in
+`src/proof/proof-store.ts` (used only when `proof.file` is configured) and cloud-metadata
+IP literals in `src/core/destination.ts` (used strictly as egress blocklist constants;
+RiskProof initiates no outbound network connections). See [v0.8 iteration notes](v0.8-iteration.zh-CN.md).

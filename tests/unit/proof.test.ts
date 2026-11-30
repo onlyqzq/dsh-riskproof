@@ -92,7 +92,9 @@ describe("ProofStore", () => {
       const persisted = readFileSync(file, "utf-8");
       expect(persisted).not.toContain("supersecret");
       expect(JSON.parse(persisted).proofId).toBe("rp_test");
-      expect(statSync(file).mode & 0o777).toBe(0o600);
+      if (process.platform !== "win32") {
+        expect(statSync(file).mode & 0o777).toBe(0o600);
+      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

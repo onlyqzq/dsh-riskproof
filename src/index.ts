@@ -75,6 +75,12 @@ export {
   type CommandRiskKind,
 } from "./core/command-risk.js";
 export {
+  normalizeCommandVariants,
+  NORMALIZE_LIMITS,
+  type NormalizationVia,
+  type NormalizedCommandVariant,
+} from "./core/command-normalize.js";
+export {
   evaluateOutputFlow,
   type OutputFlowDecision,
   type OutputPolicy,
@@ -83,8 +89,18 @@ export {
   findSensitivePaths,
   matchesPathPattern,
   normalizePathForPolicy,
+  type SensitivePathAccess,
   type SensitivePathFinding,
 } from "./core/path-policy.js";
+export {
+  analyzeShellSensitivePaths,
+} from "./core/shell-paths.js";
+export {
+  explainToolCall,
+  type ExplainOptions,
+  type ExplainResult,
+  type ExplainRuleSummary,
+} from "./experience/explain.js";
 export {
   classifyTool,
   type ToolMetadata,
